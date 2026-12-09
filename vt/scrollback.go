@@ -11,16 +11,13 @@ const DefaultScrollbackSize = 10000
 
 // Scrollback represents a scrollback buffer that stores lines scrolled off the screen.
 //
-// Storage is a ring once the buffer reaches maxLines: head indexes
-// the oldest line and pushes overwrite in place. The previous
-// implementation removed the oldest line with slices.Delete — an
-// O(maxLines) memmove on EVERY push once full, which profiled as the
-// dominant cost of bulk output in a real emulator (every newline at
-// the bottom of the screen pushes a line; at the default 10k cap
-// that was ~240KB moved per line of output).
+// It is a ring buffer: once full, each new line replaces the oldest one in
+// place, so adding a line costs the same however many lines are kept.
 type Scrollback struct {
+	// lines holds the lines, oldest at head once the buffer is full. Until
+	// then head is 0 and new lines are appended.
 	lines    []uv.Line
-	head     int // index of the oldest line; 0 until the ring is full
+	head     int
 	maxLines int
 }
 
@@ -37,41 +34,59 @@ func NewScrollback(maxLines int) *Scrollback {
 
 // Push adds a line to the scrollback buffer.
 // If the buffer is full, the oldest line is removed.
+//
+// The line is copied, so the caller may reuse it.
 func (s *Scrollback) Push(line uv.Line) {
+	s.pushRow(line, len(line))
+}
+
+// pushRow is Push for a line that is known to be blank from column used on,
+// which saves looking at the blank cells to trim them.
+func (s *Scrollback) pushRow(line uv.Line, used int) {
 	if s == nil || s.maxLines <= 0 {
 		return
 	}
 
-	// Find last non-empty cell to trim trailing empty cells.
-	// This helps with wrapping and window resizing.
-	lastNonEmpty := -1
-	for i := len(line) - 1; i >= 0; i-- {
-		c := &line[i]
-		// Fast path: a structurally-blank cell (zero value or plain
-		// space, no style/link) via single whole-struct compares —
-		// one type-generated equality call per cell instead of
-		// Cell.Equal's interface-unwrapping color comparisons. This
-		// scan runs for every line pushed, which is every line of
-		// output once the screen is full.
-		if *c == uv.EmptyCell || *c == (uv.Cell{}) {
-			continue
-		}
-		if !c.IsZero() && !c.Equal(&uv.EmptyCell) {
-			lastNonEmpty = i
-			break
-		}
+	// Trim trailing empty cells. This helps with wrapping and window
+	// resizing.
+	n := min(used, len(line))
+	for n > 0 && isBlank(&line[n-1]) {
+		n--
 	}
 
-	// Clone the line content up to and including the last non-empty cell
-	cloned := slices.Clone(line[:lastNonEmpty+1])
-
-	if len(s.lines) >= s.maxLines {
-		// Ring is full: overwrite the oldest line in place.
-		s.lines[s.head] = cloned
-		s.head = (s.head + 1) % len(s.lines)
+	if len(s.lines) < s.maxLines {
+		s.lines = append(s.lines, slices.Clone(line[:n]))
 		return
 	}
-	s.lines = append(s.lines, cloned)
+
+	// Replace the oldest line with a new copy rather than reusing its
+	// memory, so a line already returned by Line or Lines never changes.
+	s.lines[s.head] = slices.Clone(line[:n])
+	s.head++
+	if s.head == len(s.lines) {
+		s.head = 0
+	}
+}
+
+// isBlank reports whether c is a zero cell or equal to [uv.EmptyCell]. It is
+// the same as checking c.IsZero() || c.Equal(&uv.EmptyCell), without
+// comparing colors.
+func isBlank(c *uv.Cell) bool {
+	switch c.Width {
+	case 1:
+		if len(c.Content) != 1 || c.Content[0] != ' ' {
+			return false
+		}
+	case 0:
+		if len(c.Content) != 0 {
+			return false
+		}
+	default:
+		return false
+	}
+	return c.Style.Fg == nil && c.Style.Bg == nil && c.Style.UnderlineColor == nil &&
+		c.Style.Attrs == 0 && c.Style.Underline == uv.UnderlineNone &&
+		len(c.Link.URL) == 0 && len(c.Link.Params) == 0
 }
 
 // PushN adds n lines from the buffer starting at line y to the scrollback.
@@ -110,29 +125,40 @@ func (s *Scrollback) SetMaxLines(maxLines int) {
 		return
 	}
 
-	s.maxLines = maxLines
-	if len(s.lines) > maxLines {
-		// Keep the newest maxLines lines, linearized.
-		all := s.Lines()
-		s.lines = all[len(all)-maxLines:]
-		s.head = 0
+	lines := s.Lines()
+	if len(lines) > maxLines {
+		// Remove oldest lines
+		lines = lines[len(lines)-maxLines:]
 	}
+	// Copy the lines in order into a new buffer, which also lets go of the
+	// lines that were removed.
+	s.lines = append(make([]uv.Line, 0, max(len(lines), min(maxLines, 1000))), lines...)
+	s.head = 0
+	s.maxLines = maxLines
 }
 
 // Line returns the line at the given index.
 // Index 0 is the oldest line, Len()-1 is the most recent.
 // Returns nil if index is out of bounds.
+//
+// The line belongs to the scrollback buffer and must not be modified. It
+// stays valid after more lines are added.
 func (s *Scrollback) Line(index int) uv.Line {
 	if s == nil || index < 0 || index >= len(s.lines) {
 		return nil
 	}
-	return s.lines[(s.head+index)%len(s.lines)]
+	index += s.head
+	if index >= len(s.lines) {
+		index -= len(s.lines)
+	}
+	return s.lines[index]
 }
 
 // Lines returns all lines in the scrollback buffer.
-// Index 0 is the oldest line. When the ring has wrapped, this
-// allocates to return the lines in order; Line(i) is the
-// allocation-free accessor.
+// Index 0 is the oldest line.
+//
+// The lines belong to the scrollback buffer and must not be modified. They
+// stay valid after more lines are added.
 func (s *Scrollback) Lines() []uv.Line {
 	if s == nil {
 		return nil
@@ -140,10 +166,9 @@ func (s *Scrollback) Lines() []uv.Line {
 	if s.head == 0 {
 		return s.lines
 	}
-	out := make([]uv.Line, len(s.lines))
-	n := copy(out, s.lines[s.head:])
-	copy(out[n:], s.lines[:s.head])
-	return out
+	lines := make([]uv.Line, 0, len(s.lines))
+	lines = append(lines, s.lines[s.head:]...)
+	return append(lines, s.lines[:s.head]...)
 }
 
 // Clear removes all lines from the scrollback buffer.
@@ -151,6 +176,7 @@ func (s *Scrollback) Clear() {
 	if s == nil {
 		return
 	}
+	clear(s.lines)
 	s.lines = s.lines[:0]
 	s.head = 0
 }
