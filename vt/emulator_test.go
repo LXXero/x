@@ -418,7 +418,7 @@ var cases = []struct {
 	},
 	{
 		name: "CUP Relative to Origin",
-		w:    10, h: 3, // region 2;3 must fit: bottom is clamped to the screen
+		w:    10, h: 3,
 		input: []string{
 			"\x1b[1;1H", // move to top-left
 			"\x1b[2J",   // clear screen
@@ -436,7 +436,7 @@ var cases = []struct {
 	},
 	{
 		name: "CUP Relative to Origin with Margins",
-		w:    10, h: 3, // region 2;3 must fit
+		w:    10, h: 3,
 		input: []string{
 			"\x1b[1;1H", // move to top-left
 			"\x1b[2J",   // clear screen
@@ -637,7 +637,7 @@ var cases = []struct {
 	},
 	{
 		name: "DL Cursor Outside Scroll Region",
-		w:    8, h: 4, // region 3;4 must fit: bottom is clamped to the screen
+		w:    8, h: 4,
 		input: []string{
 			"\x1b[1;1H", // move to top-left
 			"\x1b[2J",   // clear screen
@@ -723,7 +723,7 @@ var cases = []struct {
 	},
 	{
 		name: "IL Cursor Outside Scroll Region",
-		w:    8, h: 4, // region 3;4 must fit: bottom is clamped to the screen
+		w:    8, h: 4,
 		input: []string{
 			"\x1b[1;1H", // move to top-left
 			"\x1b[2J",   // clear screen
