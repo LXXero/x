@@ -194,7 +194,7 @@ func (e *Emulator) printASCIICells(chars []byte) {
 		}
 
 		cell.Content = asciiStrings[c]
-		if y < len(scr.buf.Lines) && x < len(scr.buf.Lines[y]) && scr.buf.Lines[y][x].Width == 1 {
+		if y >= 0 && y < len(scr.buf.Lines) && x >= 0 && x < len(scr.buf.Lines[y]) && scr.buf.Lines[y][x].Width == 1 {
 			// Overwriting a narrow cell needs none of the fixups for wide
 			// cells, and only marks the line changed when the cell changes.
 			if old := &scr.buf.Lines[y][x]; !old.Equal(&cell) {
