@@ -48,6 +48,9 @@ func (e *Emulator) keySequence(k uv.KeyEvent) string {
 		case key.Code == KeyEnter && key.Mod&(ModShift|ModCtrl) != 0:
 			key.Mod &^= ModShift | ModCtrl
 		case key.Code == KeyBackspace && key.Mod&ModCtrl != 0:
+			if key.Mod&ModAlt != 0 {
+				return "\x1b\x08"
+			}
 			return "\x08"
 		case key.Mod&ModCtrl != 0 && key.Mod&ModShift != 0:
 			key.Mod &^= ModShift

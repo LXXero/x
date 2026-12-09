@@ -54,3 +54,14 @@ func TestSendKeyModifiedIgnoresCursorMode(t *testing.T) {
 		t.Fatalf("expected %q, got %q", "\x1b[1;5D", got)
 	}
 }
+
+func TestControlBackspacePreservesAlt(t *testing.T) {
+	e := NewEmulator(20, 5)
+	defer e.Close()
+	for _, mods := range []KeyMod{ModCtrl | ModAlt, ModCtrl | ModAlt | ModShift} {
+		key := KeyPressEvent{Code: KeyBackspace, Mod: mods}
+		if got := e.keySequence(key); got != "\x1b\x08" {
+			t.Errorf("modifiers %v: got %q, want ESC followed by BS", mods, got)
+		}
+	}
+}
