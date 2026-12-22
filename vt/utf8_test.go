@@ -104,3 +104,35 @@ func TestLongClusterRunStaysLinear(t *testing.T) {
 		t.Fatalf("writing %d bytes of one cluster did not finish in 10s", len(input))
 	}
 }
+
+// REP repeats the character before it whatever its encoded length. Only
+// single-byte characters were recorded, so "─" followed by REP repeated the
+// last ASCII character written before it.
+func TestRepeatPreviousCharacter(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{"ascii", "ab\x1b[3b", "abbbb"},
+		{"box drawing after ascii", "t\r\n\u2500\x1b[3b", "\u2500\u2500\u2500\u2500"},
+		{"wide character", "\u4e16\x1b[1b", "\u4e16\u4e16"},
+		{"precomposed accent", "t\u00e9\x1b[2b", "t\u00e9\u00e9\u00e9"},
+		{"after a multi code point cluster", "te\u0301\x1b[2b", "te\u0301"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			term := newTestTerminal(t, 10, 2)
+			term.WriteString(tc.input)
+			y := strings.Count(tc.input, "\n")
+			var got strings.Builder
+			for x := 0; x < 10; x++ {
+				if cell := term.CellAt(x, y); cell != nil {
+					got.WriteString(cell.Content)
+				}
+			}
+			if s := strings.TrimRight(got.String(), " "); s != tc.want {
+				t.Errorf("got %q, want %q", s, tc.want)
+			}
+		})
+	}
+}
