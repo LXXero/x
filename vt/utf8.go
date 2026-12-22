@@ -116,8 +116,17 @@ func (e *Emulator) handleGrapheme(content string, width int) {
 		}
 	}
 
-	if cell.Width == 1 && len(content) == 1 {
-		e.lastChar, _ = utf8.DecodeRuneInString(content)
+	// REP repeats this character. It is the character as written, before
+	// any charset mapping, so a repeat maps the same way. A multi-byte
+	// character counts: newer TUIs (Claude Code) draw a rule as one "─"
+	// and a REP, and recording only single-byte characters repeated
+	// whatever ASCII character came before it instead. A cluster of
+	// several code points has no single character to repeat, so REP
+	// after one does nothing rather than repeat a stale character.
+	if r, size := utf8.DecodeRuneInString(content); width > 0 && size == len(content) {
+		e.lastChar = r
+	} else {
+		e.lastChar = 0
 	}
 
 	e.scr.SetCell(x, y, &cell)
